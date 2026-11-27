@@ -371,6 +371,210 @@ function makeSharedBackend(cdb: any, room: any | null): Backend {
   };
 }
 
+
+// ---------- realtime backend (public MQTT broker over WebSocket) ----------
+// GitHub Pages 처럼 서버가 없는 곳에서도 같은 링크로 들어온 사람들이 한 공간에 보이도록,
+// 계정이 필요 없는 공개 실시간 서버(MQTT)를 씁니다.
+//  - 곡/방/채팅 문서: retained 메시지로 저장 → 나중에 들어온 사람도 받음
+//  - 캐릭터: 저장하지 않고 3초마다 신호, 10초 동안 소식이 없으면 퇴장 처리
+const MQTT_PREFIX = 'indie-sound-club-gwh-v1';
+const MQTT_BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const AVATAR_TTL = 10000;
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+async function connectMqtt(): Promise<{ client: any; url: string } | null> {
+  const override = new URLSearchParams(location.search).get('broker');
+  const urls = override ? [override] : MQTT_BROKERS;
+  const mqtt: any = await import('mqtt');
+  const connect = mqtt.connect || mqtt.default?.connect;
+  for (const url of urls) {
+    const client = connect(url, {
+      clientId: `isc_${Math.random().toString(36).slice(2, 12)}`,
+      clean: true,
+      connectTimeout: 6000,
+      reconnectPeriod: 2500,
+      protocolVersion: 4,
+    });
+    const ok = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), 6500);
+      client.once('connect', () => {
+        clearTimeout(timer);
+        resolve(true);
+      });
+    });
+    if (ok) return { client, url };
+    try {
+      client.end(true);
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+function makeMqttBackend(client: any): Promise<Backend> {
+  const store = new Map<string, DocData>();
+  const seen = new Map<string, number>(); // avatar path → last heard
+  const docL = new Set<{ path: string; cb: (d: DocData | undefined) => void }>();
+  const colL = new Set<{ col: string; filters: WhereConstraint[]; cb: (e: Entry[]) => void }>();
+  const mine = new Map<string, DocData>(); // my avatars (heartbeat)
+  const docTopic = (path: string) => `${MQTT_PREFIX}/d/${path}`;
+  const avTopic = (path: string) => `${MQTT_PREFIX}/a/${path}`;
+
+  const listCol = (col: string, filters: WhereConstraint[]) => {
+    const out: Entry[] = [];
+    store.forEach((data, path) => {
+      if (parentPath(path) === col && matches(data, filters)) out.push({ path, data: clone(data) });
+    });
+    return out;
+  };
+  const pendingNotify = new Set<string>();
+  let notifyQueued = false;
+  const notify = (path: string) => {
+    pendingNotify.add(path);
+    if (notifyQueued) return;
+    notifyQueued = true;
+    setTimeout(() => {
+      notifyQueued = false;
+      const paths = [...pendingNotify];
+      pendingNotify.clear();
+      const cols = new Set(paths.map(parentPath));
+      docL.forEach((l) => paths.includes(l.path) && l.cb(store.has(l.path) ? clone(store.get(l.path)!) : undefined));
+      colL.forEach((l) => cols.has(l.col) && l.cb(listCol(l.col, l.filters)));
+    }, 16);
+  };
+  const apply = (path: string, data: DocData | null) => {
+    if (data) store.set(path, data);
+    else store.delete(path);
+    notify(path);
+  };
+
+  let synced = false;
+  const syncWaiters: Array<() => void> = [];
+  let quietTimer: ReturnType<typeof setTimeout> | null = null;
+  const bumpQuiet = () => {
+    if (synced) return;
+    if (quietTimer) clearTimeout(quietTimer);
+    quietTimer = setTimeout(markSynced, 700);
+  };
+  const markSynced = () => {
+    if (synced) return;
+    synced = true;
+    syncWaiters.splice(0).forEach((f) => f());
+  };
+
+  client.on('message', (topic: string, payload: Uint8Array) => {
+    if (!topic.startsWith(`${MQTT_PREFIX}/`)) return;
+    const rest = topic.slice(MQTT_PREFIX.length + 1);
+    const kind = rest.slice(0, 2);
+    const path = rest.slice(2);
+    let data: DocData | null = null;
+    if (payload && payload.length) {
+      try {
+        data = decode(JSON.parse(new TextDecoder().decode(payload))) as DocData;
+      } catch {
+        return;
+      }
+    }
+    if (kind === 'd/') {
+      bumpQuiet();
+      apply(path, data);
+    } else if (kind === 'a/') {
+      if (mine.has(path)) return; // 내 캐릭터는 로컬 값이 기준
+      if (data) seen.set(path, Date.now());
+      else seen.delete(path);
+      apply(path, data);
+    }
+  });
+
+  const subscribe = () =>
+    client.subscribe([`${MQTT_PREFIX}/d/#`, `${MQTT_PREFIX}/a/#`], { qos: 0 }, () => bumpQuiet());
+  subscribe();
+  client.on('connect', () => {
+    subscribe();
+    mine.forEach((d, p) => client.publish(avTopic(p), JSON.stringify(encode(d)), { qos: 0 }));
+  });
+  setTimeout(markSynced, 3500);
+
+  // heartbeat + 오래된 캐릭터 정리
+  setInterval(() => {
+    mine.forEach((d, p) => client.publish(avTopic(p), JSON.stringify(encode(d)), { qos: 0 }));
+    const now = Date.now();
+    seen.forEach((t, p) => {
+      if (now - t > AVATAR_TTL) {
+        seen.delete(p);
+        apply(p, null);
+      }
+    });
+  }, 3000);
+  window.addEventListener('pagehide', () => {
+    mine.forEach((_d, p) => client.publish(avTopic(p), '', { qos: 0 }));
+  });
+
+  // 캐릭터 위치는 자주 바뀌니 경로별로 최대 초당 8번만 전송
+  const avTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const sendAvatar = (path: string) => {
+    if (avTimers.has(path)) return;
+    avTimers.set(
+      path,
+      setTimeout(() => {
+        avTimers.delete(path);
+        const d = mine.get(path);
+        client.publish(avTopic(path), d ? JSON.stringify(encode(d)) : '', { qos: 0 });
+      }, 120),
+    );
+  };
+
+  const backend: Backend = {
+    kind: 'shared',
+    async get(path) {
+      if (!synced) await new Promise<void>((r) => syncWaiters.push(r));
+      return store.has(path) ? clone(store.get(path)!) : undefined;
+    },
+    async set(path, data) {
+      if (AVATAR_PATH.test(path)) {
+        mine.set(path, clone(data));
+        apply(path, data);
+        sendAvatar(path);
+        return;
+      }
+      apply(path, data);
+      client.publish(docTopic(path), JSON.stringify(encode(data)), { qos: 1, retain: true });
+    },
+    async del(path) {
+      if (AVATAR_PATH.test(path)) {
+        mine.delete(path);
+        apply(path, null);
+        client.publish(avTopic(path), '', { qos: 0 });
+        return;
+      }
+      apply(path, null);
+      client.publish(docTopic(path), '', { qos: 1, retain: true });
+    },
+    listenDoc(path, cb) {
+      const l = { path, cb };
+      docL.add(l);
+      const fire = () => docL.has(l) && cb(store.has(path) ? clone(store.get(path)!) : undefined);
+      if (synced) queueMicrotask(fire);
+      else syncWaiters.push(fire);
+      return () => docL.delete(l);
+    },
+    listenCol(col, filters, cb) {
+      const l = { col, filters, cb };
+      colL.add(l);
+      const fire = () => colL.has(l) && cb(listCol(col, filters));
+      if (synced) queueMicrotask(fire);
+      else syncWaiters.push(fire);
+      return () => colL.delete(l);
+    },
+  };
+  return new Promise((resolve) => {
+    if (synced) resolve(backend);
+    else syncWaiters.push(() => resolve(backend));
+  });
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
 async function waitForClaude(): Promise<any | null> {
   for (let i = 0; i < 15; i += 1) {
     const c = (window as any).claude;
@@ -395,6 +599,15 @@ const backendReady: Promise<Backend> = (async () => {
       if (cdb) return makeSharedBackend(cdb, room);
     } catch {
       // fall through to local
+    }
+  }
+  const forceLocal = new URLSearchParams(location.search).has('solo');
+  if (!forceLocal) {
+    try {
+      const conn = await connectMqtt();
+      if (conn) return await makeMqttBackend(conn.client);
+    } catch (err) {
+      console.warn('realtime server unavailable, falling back to local', err);
     }
   }
   return makeLocalBackend();

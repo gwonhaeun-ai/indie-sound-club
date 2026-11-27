@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Loader2, Megaphone, Music2, Plus, ThumbsUp, Trash2, X } from 'lucide-react';
+import { ExternalLink, Headphones, Loader2, Megaphone, Music2, Plus, ThumbsUp, Trash2, X } from 'lucide-react';
 import { QueueMode, SCHEMA_LIMITS, TrackRequest } from '../types/metaverse';
 import {
   detectPlatform,
@@ -36,6 +36,12 @@ interface Props {
   }) => Promise<void>;
   onUpvoteTrack: (track: TrackRequest) => Promise<void>;
   onDeleteTrack: (track: TrackRequest) => Promise<void>;
+  /** 에어팟으로 혼자 듣기 */
+  onListenAlone: (track: TrackRequest) => void;
+  /** 지금 클럽에 있는 사람들 uid */
+  presentUids: Set<string>;
+  /** 에어팟으로 듣고 있는 곡 */
+  earTrackId: string;
 }
 
 const inputCls =
@@ -58,8 +64,14 @@ export function SongRequestDrawer({
   onSubmitTrack,
   onUpvoteTrack,
   onDeleteTrack,
+  onListenAlone,
+  presentUids,
+  earTrackId,
 }: Props) {
-  const promo = queueMode === 'fifo';
+  void queueMode;
+  const promo = false;
+  const [formOpen, setFormOpen] = useState(false);
+  const [filter, setFilter] = useState<'all' | 'here'>('all');
   const [url, setUrl] = useState('');
   const [companion, setCompanion] = useState('');
   const [title, setTitle] = useState('');
@@ -70,15 +82,23 @@ export function SongRequestDrawer({
   const [lookingUp, setLookingUp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [votedIds, setVotedIds] = useState<Set<string>>(new Set());
+  const voteKey = `isc-voted-${currentUid}`;
+  const [votedIds, setVotedIds] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(`isc-voted-${currentUid}`) || '[]') as string[]);
+    } catch {
+      return new Set();
+    }
+  });
 
   const platform = url.trim() ? detectPlatform(url.trim()) : null;
   const needsCompanion = platform === 'melon' || platform === 'other';
   const hlSeconds = parseClock(highlight);
 
   const playing = queue.find((t) => t.id === currentTrackId) || null;
-  const waiting = queue.filter((t) => t.status === 'queued' && t.id !== currentTrackId);
-  const myWaiting = waiting.filter((t) => t.requesterUid === currentUid).length;
+  const ranked = queue; // App 에서 추천순으로 정렬해서 줌
+  const shown = filter === 'here' ? ranked.filter((t) => presentUids.has(t.requesterUid)) : ranked;
+  const myWaiting = 0;
 
   const [autoNote, setAutoNote] = useState('');
   const lastLookup = useRef('');
@@ -159,6 +179,7 @@ export function SongRequestDrawer({
       setNote('');
       setHighlight('');
       setAutoNote('');
+      setFormOpen(false);
       lastLookup.current = '';
       userEdited.current = { title: false, artist: false };
     } catch (err) {
@@ -170,7 +191,15 @@ export function SongRequestDrawer({
 
   const upvote = async (t: TrackRequest) => {
     if (votedIds.has(t.id)) return;
-    setVotedIds((prev) => new Set(prev).add(t.id));
+    setVotedIds((prev) => {
+      const next = new Set(prev).add(t.id);
+      try {
+        localStorage.setItem(voteKey, JSON.stringify([...next]));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
     await onUpvoteTrack(t);
   };
 
@@ -209,7 +238,7 @@ export function SongRequestDrawer({
           </div>
           <p className="text-xs text-slate-400 truncate">
             {t.artist} · {getPlatformLabel(t.platform)}
-            {promo ? '' : ` · 신청 ${t.requesterName}`}
+            {` · ${t.requesterName}`}
             {hl > 0 ? ` · ${formatClock(hl)}부터` : ''}
           </p>
           {t.note && (
@@ -217,39 +246,55 @@ export function SongRequestDrawer({
               {promo ? `📣 ${t.note}` : `“${t.note}”`}
             </p>
           )}
-          {isPlaying && <p className="mt-1 text-[11px] font-semibold text-amber-400">지금 무대에서 30초 연주 중</p>}
+          {isPlaying && <p className="mt-1 text-[11px] font-semibold text-amber-400">🔊 지금 클럽 스피커에서 나오는 중</p>}
+          {presentUids.has(t.requesterUid) && (
+            <p className="mt-1 text-[11px] text-emerald-300">● {mine ? '내가 올린 곡' : `${t.requesterName}님이 지금 클럽에 있어요`}</p>
+          )}
         </div>
-        {t.status === 'queued' && !isPlaying && (
-          <div className="flex flex-col items-end gap-1 shrink-0">
-            {!promo && (
-              <button
-                type="button"
-                onClick={() => void upvote(t)}
-                disabled={votedIds.has(t.id)}
-                aria-label="추천"
-                className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md border cursor-pointer ${
-                  votedIds.has(t.id)
-                    ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                    : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                <ThumbsUp className="w-3 h-3" />
-                <span className="font-mono-num">{t.votes}</span>
-              </button>
-            )}
-            {mine && (
-              <button
-                type="button"
-                onClick={() => void onDeleteTrack(t)}
-                aria-label="신청 취소"
-                title="신청 취소"
-                className="p-1.5 text-slate-300 hover:text-rose-400 bg-white/5 rounded-md cursor-pointer"
-              >
-                <Trash2 className="w-3 h-3" />
-              </button>
-            )}
+        <div className="flex flex-col items-end gap-1 shrink-0">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onListenAlone(t)}
+              aria-label="에어팟으로 혼자 듣기"
+              title="에어팟으로 혼자 듣기"
+              className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md border cursor-pointer ${
+                earTrackId === t.id
+                  ? 'bg-sky-400/20 border-sky-400/50 text-sky-200'
+                  : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <Headphones className="w-3 h-3" />
+              {earTrackId === t.id ? '듣는 중' : '듣기'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void upvote(t)}
+              disabled={votedIds.has(t.id)}
+              aria-label="추천"
+              title={votedIds.has(t.id) ? '이미 추천했어요' : '추천하면 순위가 올라가요'}
+              className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md border cursor-pointer ${
+                votedIds.has(t.id)
+                  ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                  : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <ThumbsUp className="w-3 h-3" />
+              <span className="font-mono-num">{t.votes}</span>
+            </button>
           </div>
-        )}
+          {mine && (
+            <button
+              type="button"
+              onClick={() => void onDeleteTrack(t)}
+              aria-label="내 곡 지우기"
+              title="내 곡 지우기"
+              className="p-1 text-slate-400 hover:text-rose-400 rounded-md cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          )}
+        </div>
       </li>
     );
   };
@@ -264,12 +309,10 @@ export function SongRequestDrawer({
       <div className="flex items-start justify-between px-5 py-4 border-b border-white/10">
         <div className="min-w-0">
           <h2 className="text-base font-bold text-slate-100">
-            {roomName} {promo ? '홍보 무대' : '신청곡 & 전광판'}
+            {roomName} TOP 리스트
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            {promo
-              ? '올린 순서대로 30초씩 내 노래를 들려주는 무대예요'
-              : '추천 많은 순으로 전광판 순위가 올라가고, 한 곡당 30초씩 연주돼요'}
+            추천 많은 순이에요. 클럽 스피커는 이 순위대로 30초씩 틀고, 🎧 듣기를 누르면 에어팟으로 나만 들어요.
           </p>
         </div>
         <button
@@ -283,7 +326,19 @@ export function SongRequestDrawer({
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        <form onSubmit={submit} className="p-5 space-y-3 border-b border-white/10">
+
+        <div className="px-5 pt-4 pb-3 border-b border-white/10">
+          <button
+            type="button"
+            onClick={() => setFormOpen((v) => !v)}
+            className="w-full py-2.5 text-sm font-semibold bg-amber-500 text-slate-950 hover:bg-amber-400 rounded-xl cursor-pointer inline-flex items-center justify-center gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            {formOpen ? '곡 추가 닫기' : '내 플레이리스트에 곡 추가하기'}
+          </button>
+        </div>
+        {formOpen && <div className="pt-4 border-b border-white/10">(
+        <form onSubmit={submit} className="px-5 pb-5 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs font-semibold text-slate-200">
               {promo ? '내 노래 링크 붙여넣기' : '플랫폼 곡 링크 붙여넣기'}
@@ -417,35 +472,45 @@ export function SongRequestDrawer({
             className="w-full py-3 text-sm font-semibold bg-amber-500 text-slate-950 hover:bg-amber-400 disabled:opacity-50 rounded-xl cursor-pointer inline-flex items-center justify-center gap-2"
           >
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-            {submitting ? '아티스트 이미지 찾는 중...' : promo ? '내 노래 홍보 올리기' : '신청곡 올리기'}
+            {submitting ? '아티스트 이미지 찾는 중...' : '리스트에 올리기'}
           </button>
         </form>
+        )</div>}
 
-        <div className="p-5 space-y-4">
-          {playing && (
-            <section className="space-y-2">
-              <h3 className="text-xs font-semibold text-slate-400">지금 무대</h3>
-              <ul>{trackRow(playing, null)}</ul>
-            </section>
-          )}
-          <section className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">
-                {promo ? '홍보 대기열' : '전광판 대기열'}{' '}
-                <span className="font-mono-num text-slate-400">({waiting.length})</span>
-              </h3>
-              <span className="text-[11px] text-slate-400">{promo ? '선착순' : '추천순 정렬'}</span>
+        <div className="p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-100">
+              TOP 리스트 <span className="font-mono-num text-slate-400">({shown.length})</span>
+            </h3>
+            <div className="flex gap-1">
+              {(
+                [
+                  ['all', '전체'],
+                  ['here', '지금 있는 사람들 곡'],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setFilter(k)}
+                  className={`px-2 py-1 text-[11px] rounded-md border cursor-pointer ${
+                    filter === k ? 'bg-white/15 border-white/25 text-white' : 'border-white/10 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            {waiting.length === 0 ? (
-              <div className="border border-dashed border-white/15 rounded-xl py-8 px-4 text-center text-xs text-slate-400">
-                {promo
-                  ? '아직 홍보 중인 곡이 없어요. 내 노래를 첫 번째로 들려주세요.'
-                  : '아직 신청된 곡이 없습니다. 첫 인디 트랙을 무대에 올려보세요.'}
-              </div>
-            ) : (
-              <ul className="space-y-2">{waiting.map((t, i) => trackRow(t, i + 1))}</ul>
-            )}
-          </section>
+          </div>
+          {shown.length === 0 ? (
+            <div className="border border-dashed border-white/15 rounded-xl py-8 px-4 text-center text-xs text-slate-400">
+              {filter === 'here'
+                ? '지금 있는 사람들이 올린 곡이 아직 없어요.'
+                : '아직 리스트가 비어 있어요. 내 플레이리스트에 첫 곡을 추가해보세요.'}
+            </div>
+          ) : (
+            <ul className="space-y-2">{shown.map((t) => trackRow(t, ranked.indexOf(t) + 1))}</ul>
+          )}
         </div>
       </div>
     </aside>

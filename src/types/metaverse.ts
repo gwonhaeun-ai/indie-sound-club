@@ -92,14 +92,14 @@ export const CLUB_ROOMS: {
     id: 'lounge-bar',
     name: '바 & 어쿠스틱 룸',
     shortName: '바 라운지',
-    queueMode: 'fifo',
-    description: '한잔하며 신청한 순서대로 차분하게 듣는 선착순 라운지',
+    queueMode: 'votes',
+    description: '한잔하며 차분하게 듣는 라운지',
   },
   {
     id: 'vinyl-corner',
     name: '딥 인디 룸',
     shortName: '딥 인디',
-    queueMode: 'fifo',
+    queueMode: 'votes',
     description: '유튜브·사운드클라우드 숨은 인디 트랙을 순서대로 감상하는 공간',
   },
 ];
@@ -161,6 +161,19 @@ export interface AvatarState {
   lastActiveAt: Timestamp | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
+  /** 에어팟: 0 없음, 1 한쪽(나눠 듣기), 2 양쪽 */
+  earbuds?: number;
+  earTitle?: string;
+  earArtist?: string;
+  earUrl?: string;
+  earYt?: string;
+  earHl?: number;
+  earStart?: number;
+  /** 에어팟 한쪽을 건넨 상대 uid 와 시각 */
+  shareTo?: string;
+  shareAt?: number;
+  /** 같이 듣고 있는 상대 uid */
+  shareWith?: string;
 }
 
 export interface TrackRequest {

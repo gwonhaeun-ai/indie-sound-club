@@ -40,9 +40,12 @@ export function LedBoard(props: Props) {
     return { canvas: c, texture: tex };
   }, [W, H]);
 
-  const promo = queueMode === 'fifo';
-  const playing = queue.find((t) => t.status === 'playing');
-  const next = queue.filter((t) => t.status === 'queued').slice(0, 2);
+  const promo = false;
+  void queueMode;
+  // TOP 리스트 순위대로: 지금 곡 다음 순위 2곡
+  const curIdx = queue.findIndex((t) => t.title === currentTitle && t.artist === currentArtist);
+  const playing = curIdx >= 0 ? queue[curIdx] : undefined;
+  const next = queue.length > 1 ? [1, 2].map((k) => queue[(curIdx + k + queue.length) % queue.length]).filter((t, k, arr) => t && t.id !== playing?.id && arr.indexOf(t) === k) : [];
   const key = `${playing?.id}:${playing?.note}|${next.map((t) => `${t.id}:${t.votes}`).join('|')}`;
 
   useEffect(() => {
@@ -59,7 +62,7 @@ export function LedBoard(props: Props) {
       ctx.fillStyle = accent;
       ctx.font = `700 34px ${FONT}`;
       ctx.fillText(
-        fitText(ctx, `${roomName} · ${promo ? '선착순 홍보 무대' : '추천순 무대'}`, W - pad * 2),
+        fitText(ctx, `${roomName} · TOP 리스트 순위대로`, W - pad * 2),
         pad,
         66,
       );
@@ -68,7 +71,7 @@ export function LedBoard(props: Props) {
       ctx.font = `800 56px ${FONT}`;
       const nowText = currentTitle
         ? `NOW: ${currentTitle} — ${currentArtist}${isPlaying ? '' : ' (일시정지)'}`
-        : 'NOW: 무대 대기 중 · 신청곡을 올려주세요';
+        : 'NOW: 무대 대기 중 · TOP 리스트에 곡을 올려주세요';
       ctx.fillText(fitText(ctx, nowText, W - pad * 2), pad, 150);
 
       let y = 214;

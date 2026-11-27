@@ -14,6 +14,7 @@ import { Avatar, LocalMotion } from './scene/Avatar';
 import { BandMember } from './scene/BandMember';
 import { LedBoard } from './scene/LedBoard';
 import { Box } from './scene/Voxel';
+import { Decor } from './scene/Decor';
 import { ArtistScreens } from './scene/ArtistScreens';
 
 interface Props {
@@ -716,7 +717,11 @@ export function ClubScene(props: Props) {
             lastLocalInput.current = Date.now();
           }}
           onSeatClick={(seat) => {
-            goToSeat(seat);
+            // 앉기 기능은 뺐어요: 의자를 누르면 그 옆으로 걸어가기만
+            pending.current = null;
+            const [x, z] = clampToVenue(seat.x + 0.6, seat.z + 0.6);
+            target.current = new THREE.Vector3(x, 0, z);
+            lastLocalInput.current = Date.now();
           }}
         />
 
@@ -734,6 +739,7 @@ export function ClubScene(props: Props) {
         />
 
         <ArtistScreens url={currentTitle ? artistImageUrl : ''} />
+        <Decor isPlaying={isPlaying} />
 
         <Band
           members={bandMembers}
@@ -778,8 +784,8 @@ export function ClubScene(props: Props) {
 
       <div className="pointer-events-none fixed right-4 bottom-32 z-10 hidden xl:block text-right text-[11px] leading-relaxed text-slate-200 bg-black/40 rounded-lg px-3 py-2">
         <p>W A S D · 방향키 이동 / Q E 옆걸음</p>
-        <p>바닥 클릭으로 걸어가기 · 의자 클릭하면 앉기 · 드래그로 둘러보기</p>
-        <p>바 카운터 클릭하면 한잔 · 휠로 줌 · V 시점 · H 컨트롤</p>
+        <p>바닥 클릭으로 걸어가기 · 드래그로 둘러보기 · 휠로 줌</p>
+        <p>다른 사람 옆에서 에어팟 나눠끼기 · V 시점 · H 컨트롤</p>
       </div>
     </div>
   );

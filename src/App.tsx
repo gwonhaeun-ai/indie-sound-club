@@ -40,6 +40,8 @@ import {
   Sparkles,
   User as UserIcon,
   Wine,
+  Headphones,
+  Share2,
 } from 'lucide-react';
 import {
   OperationType,
@@ -71,9 +73,13 @@ import {
 import {
   analyzeBandCharacters,
   getPlatformLabel,
+  isValidSafeHttpUrl,
   resolveMusicLinkMetadata,
   sanitizeOptionalHttpUrl,
 } from './utils/musicPlatforms';
+import { readHighlight } from './utils/highlight';
+import { splitTrackTitle } from './utils/trackTitle';
+import { AirpodsPanel, EarTrack } from './components/AirpodsPanel';
 import { ClubScene } from './components/ClubScene';
 import { MusicPlayerEmbed } from './components/MusicPlayerEmbed';
 import { SongRequestDrawer } from './components/SongRequestDrawer';
@@ -641,11 +647,8 @@ export default function App() {
           list.push(docSnap.data() as TrackRequest);
         });
         list.sort((a, b) => {
-          if (a.status === 'playing' && b.status !== 'playing') return -1;
-          if (b.status === 'playing' && a.status !== 'playing') return 1;
-          if (roomMeta.queueMode === 'votes' && b.votes !== a.votes) {
-            return b.votes - a.votes;
-          }
+          // TOP 리스트: 추천 많은 순, 같으면 먼저 올린 순
+          if (b.votes !== a.votes) return b.votes - a.votes;
           const ta =
             a.createdAt && typeof a.createdAt.toMillis === 'function'
               ? a.createdAt.toMillis()
@@ -763,6 +766,7 @@ export default function App() {
       } catch {
         // 닉네임은 캐릭터 문서에 저장되므로 프로필 저장 실패는 무시
       }
+      setActiveDrawer('queue'); // 들어오면 TOP 리스트부터
     } catch (err) {
       setAuthError(
         err instanceof Error
@@ -1165,7 +1169,7 @@ export default function App() {
   };
 
   const handleUpvoteTrack = async (track: TrackRequest) => {
-    if (!user || bootstrappedRoomId !== currentRoomId || track.status !== 'queued') return;
+    if (!user || bootstrappedRoomId !== currentRoomId) return;
     if (track.votes >= 10000) return;
     const trackRef = doc(db, 'rooms', currentRoomId, 'queue', track.id);
     try {
@@ -1184,7 +1188,7 @@ export default function App() {
   };
 
   const handleDeleteTrack = async (track: TrackRequest) => {
-    if (!user || bootstrappedRoomId !== currentRoomId || track.requesterUid !== user.uid || track.status !== 'queued') return;
+    if (!user || bootstrappedRoomId !== currentRoomId || track.requesterUid !== user.uid) return;
     const trackRef = doc(db, 'rooms', currentRoomId, 'queue', track.id);
     try {
       await deleteDoc(trackRef);
@@ -1219,8 +1223,18 @@ export default function App() {
 
   const handleSkipNext = useCallback(async () => {
     if (!user || bootstrappedRoomId !== currentRoomId || !room) return;
-    const nextQueued = queue.find((t) => t.status === 'queued' && t.id !== room.currentTrackId);
-    if (nextQueued) {
+    // TOP 리스트 순위대로 다음 곡 (끝나면 1위부터 다시)
+    if (queue.length > 0) {
+      const idx = queue.findIndex((t) => t.id === room.currentTrackId);
+      const nextQueued = queue[(idx + 1) % queue.length];
+      if (nextQueued.id === room.currentTrackId) {
+        try {
+          await updateDoc(doc(db, 'rooms', currentRoomId), { startedAt: serverTimestamp(), isPlaying: true, updatedAt: serverTimestamp() });
+        } catch {
+          // ignore
+        }
+        return;
+      }
       await handlePlayTrack(nextQueued);
       return;
     }
@@ -1317,7 +1331,7 @@ export default function App() {
   const nearbyAvatar = useMemo(() => {
     if (!user || !myAvatar) return null;
     let best: AvatarState | null = null;
-    let bestD = 2.8;
+    let bestD = 4.5;
     for (const a of avatars) {
       if (a.uid === user.uid) continue;
       const d = Math.hypot(a.x - myAvatar.x, a.z - myAvatar.z);
@@ -1329,68 +1343,213 @@ export default function App() {
     return best;
   }, [avatars, user, myAvatar]);
 
-  const lastCheeredRef = useRef<Map<string, number>>(new Map());
+  // ---------- 에어팟 ----------
+  const [earOn, setEarOn] = useState(false);
+  const [ear, setEar] = useState<EarTrack | null>(null);
+  const [shareWith, setShareWith] = useState(''); // 같이 듣는 상대 uid
+  const [sharedFromOther, setSharedFromOther] = useState(false);
+  const [recommendedEar, setRecommendedEar] = useState(false);
+  const [shareInvite, setShareInvite] = useState<{ uid: string; nickname: string; title: string; artist: string } | null>(null);
+  const handledShareRef = useRef<Set<string>>(new Set());
+  const lastEarPushRef = useRef('');
 
-  const handleGesture = async (kind: 'cheers' | 'clap', target?: AvatarState | null) => {
+  const pushEar = useCallback(
+    async (fields: Partial<AvatarState>) => {
+      if (!user) return;
+      setLocalAvatar((prev) => (prev ? { ...prev, ...fields } : prev));
+      if (bootstrappedRoomId !== currentRoomId) return;
+      try {
+        await updateDoc(doc(db, 'rooms', currentRoomId, 'avatars', user.uid), {
+          ...fields,
+          lastActiveAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('airpods sync failed', err);
+      }
+    },
+    [user, bootstrappedRoomId, currentRoomId],
+  );
+
+  const earFields = (t: EarTrack | null, buds: number, withUid: string): Partial<AvatarState> => ({
+    earbuds: buds,
+    earTitle: t ? clampStr(t.title, SCHEMA_LIMITS.TITLE_MAX) : '',
+    earArtist: t ? clampStr(t.artist, SCHEMA_LIMITS.ARTIST_MAX) : '',
+    earUrl: t ? t.url : '',
+    earYt: t ? t.youtubeId : '',
+    earHl: t ? t.hl : 0,
+    earStart: t ? t.startMs : 0,
+    shareWith: withUid,
+  });
+
+  const startEar = (t: EarTrack | null) => {
     unlockAudio();
-    if (!user || !myAvatar) return;
-    if (kind === 'cheers' && !target) return;
-    const bubble = clampStr(
-      kind === 'cheers' ? `${CHEERS_PREFIX} 짠! → ${target!.nickname}` : `${CLAP_PREFIX}👏👏`,
-      SCHEMA_LIMITS.CHAT_BUBBLE_MAX,
-    );
-    const rotY = target
-      ? Number(Math.atan2(target.x - myAvatar.x, target.z - myAvatar.z).toFixed(2))
-      : myAvatar.rotY;
-    const pose: PoseType = kind === 'cheers' ? 'drink' : myAvatar.pose === 'sit' ? 'sit' : 'idle';
-    if (target) lastCheeredRef.current.set(target.uid, Date.now());
-    const nowMs = Date.now();
-    const localStamp = { toMillis: () => nowMs } as unknown as AvatarState['chatBubbleAt'];
-    setLocalAvatar((prev) => (prev ? { ...prev, chatBubble: bubble, chatBubbleAt: localStamp, rotY, pose } : prev));
-    setCheersInvite(null);
-    if (!syncedMyAvatar || bootstrappedRoomId !== currentRoomId) return;
+    setEarOn(true);
+    setEar(t);
+    setShareWith('');
+    setSharedFromOther(false);
+    setRecommendedEar(false);
+    void pushEar({ ...earFields(t, 2, ''), shareTo: '', shareAt: 0 });
+  };
+
+  const handleListenAlone = (track: TrackRequest) => {
+    startEar({
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      url: track.url,
+      youtubeId: track.youtubeId,
+      hl: readHighlight(track.url),
+      startMs: Date.now(),
+    });
+    setActiveDrawer('none');
+  };
+
+  const handleListenLink = async (url: string) => {
+    if (!isValidSafeHttpUrl(/^https?:\/\//i.test(url) ? url : `https://${url}`)) {
+      throw new Error('https:// 로 시작하는 음악 링크를 붙여 넣어 주세요.');
+    }
+    const meta = await resolveMusicLinkMetadata(url);
+    const split = meta.suggestedTitle ? splitTrackTitle(meta.suggestedTitle, meta.suggestedArtist) : null;
+    const t: EarTrack = {
+      id: `link_${Date.now()}`,
+      title: split?.title || '링크로 듣는 곡',
+      artist: split?.artist || getPlatformLabel(meta.platform),
+      url: meta.normalizedUrl || url,
+      youtubeId: meta.youtubeId,
+      hl: readHighlight(url),
+      startMs: Date.now(),
+    };
+    if (!t.youtubeId) window.open(t.url, '_blank', 'noopener');
+    startEar(t);
+  };
+
+  const handleRemoveEar = () => {
+    setEarOn(false);
+    setEar(null);
+    setShareWith('');
+    setSharedFromOther(false);
+    void pushEar({ ...earFields(null, 0, ''), shareTo: '', shareAt: 0 });
+  };
+
+  const handleShareEar = () => {
+    if (!ear) {
+      setSyncNotice('먼저 에어팟으로 들을 곡을 골라주세요.');
+      return;
+    }
+    if (!nearbyAvatar) {
+      setSyncNotice('나눠 낄 사람이 옆에 없어요. 다른 사람 가까이 가보세요.');
+      return;
+    }
+    void pushEar({ shareTo: nearbyAvatar.uid, shareAt: Date.now() });
+    setSyncNotice(`${nearbyAvatar.nickname}님에게 에어팟 한쪽을 건넸어요 🎧`);
+  };
+
+  // 누가 나에게 에어팟 한쪽을 건네면 알림
+  useEffect(() => {
+    if (!user) return;
+    const now = Date.now();
+    for (const a of avatars) {
+      if (a.uid === user.uid || a.shareTo !== user.uid || !a.shareAt || !a.earTitle) continue;
+      if (now - a.shareAt > 20000) continue;
+      const key = `${a.uid}:${a.shareAt}`;
+      if (handledShareRef.current.has(key)) continue;
+      handledShareRef.current.add(key);
+      setShareInvite({ uid: a.uid, nickname: a.nickname, title: a.earTitle, artist: a.earArtist || '' });
+    }
+  }, [avatars, user]);
+
+  useEffect(() => {
+    if (!shareInvite) return;
+    const id = window.setTimeout(() => setShareInvite(null), 20000);
+    return () => window.clearTimeout(id);
+  }, [shareInvite]);
+
+  const acceptShare = () => {
+    if (!shareInvite) return;
+    const a = avatars.find((x) => x.uid === shareInvite.uid);
+    setShareInvite(null);
+    if (!a || !a.earTitle) return;
+    unlockAudio();
+    const t: EarTrack = {
+      id: `shared_${a.uid}`,
+      title: a.earTitle,
+      artist: a.earArtist || '',
+      url: a.earUrl || '',
+      youtubeId: a.earYt || '',
+      hl: a.earHl || 0,
+      startMs: a.earStart || Date.now(),
+    };
+    setEarOn(true);
+    setEar(t);
+    setShareWith(a.uid);
+    setSharedFromOther(true);
+    setRecommendedEar(false);
+    void pushEar({ ...earFields(t, 1, a.uid), shareTo: '', shareAt: 0 });
+  };
+
+  // 같이 듣는 상대 따라가기 / 상대가 내 에어팟을 받았는지 반영
+  useEffect(() => {
+    if (!user || !earOn) return;
+    if (sharedFromOther && shareWith) {
+      const p = avatars.find((a) => a.uid === shareWith);
+      if (!p || !p.earbuds) {
+        setSyncNotice(p ? `${p.nickname}님이 에어팟을 뺐어요.` : '같이 듣던 사람이 나갔어요.');
+        handleRemoveEar();
+        return;
+      }
+      if (p.earStart && ear && p.earStart !== ear.startMs) {
+        const t: EarTrack = {
+          id: `shared_${p.uid}`,
+          title: p.earTitle || '',
+          artist: p.earArtist || '',
+          url: p.earUrl || '',
+          youtubeId: p.earYt || '',
+          hl: p.earHl || 0,
+          startMs: p.earStart,
+        };
+        setEar(t);
+        setRecommendedEar(false);
+        void pushEar(earFields(t, 1, p.uid));
+      }
+      return;
+    }
+    // 내가 건넨 쪽: 나와 같이 듣는 사람이 있으면 한쪽만
+    const partner = avatars.find((a) => a.uid !== user.uid && a.shareWith === user.uid && a.earbuds);
+    const want = partner ? partner.uid : '';
+    if (want !== shareWith) setShareWith(want);
+    const key = `${want}|${ear?.startMs || 0}`;
+    if (lastEarPushRef.current !== key) {
+      lastEarPushRef.current = key;
+      void pushEar(earFields(ear, want ? 1 : 2, want));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [avatars, user, earOn, ear, sharedFromOther, shareWith]);
+
+  const handleRecommendEar = async () => {
+    if (!ear || recommendedEar) return;
+    setRecommendedEar(true);
+    const existing = queue.find((t) => t.url === ear.url || (ear.youtubeId && t.youtubeId === ear.youtubeId));
     try {
-      await updateDoc(doc(db, 'rooms', currentRoomId, 'avatars', user.uid), {
-        chatBubble: bubble,
-        chatBubbleAt: serverTimestamp(),
-        rotY,
-        pose,
-        lastActiveAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleActionError(
-        err,
-        OperationType.UPDATE,
-        `rooms/${currentRoomId}/avatars/${user.uid}`,
-        kind === 'cheers' ? '짠하기에 실패했습니다.' : '박수에 실패했습니다.',
-      );
+      if (existing) await handleUpvoteTrack(existing);
+      else {
+        const from = avatars.find((a) => a.uid === shareWith)?.nickname || '';
+        await handleSubmitTrack({
+          title: ear.title,
+          artist: ear.artist,
+          url: ear.url,
+          companionYoutubeUrl: '',
+          note: from ? `${from}님이 에어팟으로 들려준 곡` : '',
+          lineup: 0,
+        });
+      }
+      setSyncNotice('TOP 리스트에 추천했어요 👍');
+    } catch {
+      setRecommendedEar(false);
     }
   };
 
-  // 누군가 나에게 짠을 건네면 알림
-  useEffect(() => {
-    if (!user || !myAvatar) return;
-    const now = Date.now();
-    for (const a of avatars) {
-      if (a.uid === user.uid || !a.chatBubble.startsWith(CHEERS_PREFIX)) continue;
-      if (!a.chatBubble.endsWith(`→ ${myAvatar.nickname}`)) continue;
-      const ms = a.chatBubbleAt && typeof a.chatBubbleAt.toMillis === 'function' ? a.chatBubbleAt.toMillis() : 0;
-      if (!ms || now - ms > BUBBLE_MS) continue;
-      const key = `${a.uid}:${ms}`;
-      if (handledCheersRef.current.has(key)) continue;
-      handledCheersRef.current.add(key);
-      const mine = lastCheeredRef.current.get(a.uid) || 0;
-      if (now - mine < BUBBLE_MS) continue; // 내가 먼저 건넨 짠에 대한 답
-      setCheersInvite({ uid: a.uid, nickname: a.nickname, at: now });
-    }
-  }, [avatars, user, myAvatar]);
-
-  useEffect(() => {
-    if (!cheersInvite) return;
-    const id = window.setTimeout(() => setCheersInvite(null), BUBBLE_MS);
-    return () => window.clearTimeout(id);
-  }, [cheersInvite]);
+  const partnerName = shareWith ? avatars.find((a) => a.uid === shareWith)?.nickname || '' : '';
 
   // 한 곡은 PLAY_SECONDS 초만 연주하고 다음 신청곡으로
   const startedAtMs =
@@ -1398,10 +1557,23 @@ export default function App() {
   useEffect(() => {
     if (!user || !room?.isPlaying || !room.currentTrackId || bootstrappedRoomId !== currentRoomId) return;
     const started = startedAtMs || Date.now();
-    const wait = Math.max(0, started + PLAY_SECONDS * 1000 - Date.now()) + Math.random() * 1200;
+    // 여러 명이 동시에 넘기지 않도록: uid 가 가장 앞선 사람이 먼저, 나머지는 늦으면 대신
+    const leader = [...avatars.map((a) => a.uid)].sort()[0] === user.uid;
+    const wait = Math.max(0, started + PLAY_SECONDS * 1000 - Date.now()) + (leader ? 300 : 4000 + Math.random() * 3000);
     const id = window.setTimeout(() => skipNextRef.current(), wait);
     return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, room?.isPlaying, room?.currentTrackId, startedAtMs, bootstrappedRoomId, currentRoomId]);
+
+  // 스피커가 비어 있고 리스트에 곡이 있으면 1위부터 틀기
+  useEffect(() => {
+    if (!user || !room || bootstrappedRoomId !== currentRoomId) return;
+    if (room.currentTrackId || queue.length === 0) return;
+    const leader = [...avatars.map((a) => a.uid)].sort()[0] === user.uid;
+    const id = window.setTimeout(() => void handlePlayTrack(queue[0]), leader ? 800 : 5000);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, room?.currentTrackId, queue.length, bootstrappedRoomId, currentRoomId]);
 
   const [nowTick, setNowTick] = useState(() => Date.now());
   useEffect(() => {
@@ -1419,7 +1591,7 @@ export default function App() {
   };
 
   const currentAmbience = user ? room?.ambience || 'club' : guestAmbience;
-  const queuedCount = queue.filter((t) => t.status === 'queued').length;
+  const queuedCount = queue.length;
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#090b12] text-slate-100">
@@ -1505,7 +1677,7 @@ export default function App() {
               activeDrawer === 'queue' ? 'text-amber-400 underline underline-offset-4' : ''
             }`}
           >
-            신청곡 ({queuedCount})
+            TOP 리스트 ({queuedCount})
           </button>
           <button
             type="button"
@@ -1600,7 +1772,7 @@ export default function App() {
                     : 'text-slate-300 hover:text-white hover:bg-white/5'
                 }`}
               >
-                {r.shortName} · {r.queueMode === 'votes' ? '추천순' : '선착순'}
+                {r.shortName}
               </button>
             );
           })}
@@ -1622,7 +1794,7 @@ export default function App() {
                 닉네임만 정하고 바로 클럽에 들어오세요
               </h1>
               <p className="text-sm text-slate-300 leading-relaxed">
-                신청곡은 한 곡당 30초씩 무대에서 연주돼요. 추천순 메인 홀에서 듣고 싶은 곡을 밀어주고, 선착순 라운지에서는 내 노래를 홍보해 보세요. 옆 사람과 짠, 공연엔 박수!
+                들어오면 TOP 리스트가 떠요. 추천 많은 곡부터 클럽 스피커로 같이 듣거나, 에어팟을 끼고 나만 듣고 싶은 곡을 골라 들어요. 옆 사람에게 에어팟 한쪽을 건네서 내 노래를 들려줄 수도 있어요.
               </p>
             </div>
 
@@ -1676,30 +1848,56 @@ export default function App() {
         </div>
       )}
 
-      {/* 짠 제안 알림 */}
-      {user && cheersInvite && (
-        <div className="fixed top-28 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 bg-[#161c2c]/95 border border-amber-500/40 rounded-xl px-4 py-2.5 shadow-xl">
-          <span className="text-sm text-slate-100">🥂 {cheersInvite.nickname}님이 짠을 건넸어요</span>
-          <button
-            type="button"
-            onClick={() => {
-              const target = avatars.find((a) => a.uid === cheersInvite.uid) || null;
-              void handleGesture('cheers', target);
-            }}
-            className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-lg cursor-pointer"
-          >
-            짠 받기
-          </button>
+      {/* 에어팟 나눠끼기 제안 알림 */}
+      {user && shareInvite && (
+        <div className="fixed top-28 left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center gap-3 bg-[#111a2c]/95 border border-sky-300/40 rounded-xl px-4 py-2.5 shadow-xl max-w-[92vw]">
+          <span className="text-sm text-slate-100">
+            🎧 {shareInvite.nickname}님이 에어팟 한쪽을 건넸어요 · <b>{shareInvite.title}</b>
+            {shareInvite.artist ? ` — ${shareInvite.artist}` : ''}
+          </span>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={acceptShare}
+              className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer"
+            >
+              같이 듣기
+            </button>
+            <button
+              type="button"
+              onClick={() => setShareInvite(null)}
+              className="px-3 py-1.5 text-xs text-slate-300 bg-white/5 hover:bg-white/10 rounded-lg cursor-pointer"
+            >
+              괜찮아요
+            </button>
+          </div>
         </div>
       )}
 
       {/* Logged-in Audio-Only Speaker Controller, Drawers, Modal, Bottom Dock */}
       {user && (
         <>
+          {earOn && (
+            <AirpodsPanel
+              ear={ear}
+              partnerName={partnerName}
+              sharedFromOther={sharedFromOther}
+              nearbyName={nearbyAvatar?.nickname || ''}
+              volume={volume}
+              muted={muted}
+              onPickFromList={() => setActiveDrawer('queue')}
+              onListenLink={handleListenLink}
+              onShare={handleShareEar}
+              onRecommend={() => void handleRecommendEar()}
+              recommended={recommendedEar}
+              onRemove={handleRemoveEar}
+            />
+          )}
           <MusicPlayerEmbed
             room={room}
             volume={volume}
-            muted={muted}
+            muted={muted || earOn}
+            collapsed={earOn}
             onVolumeChange={(v) => {
               setVolume(v);
               if (v > 0 && muted) setMuted(false);
@@ -1719,6 +1917,9 @@ export default function App() {
             onSubmitTrack={handleSubmitTrack}
             onUpvoteTrack={handleUpvoteTrack}
             onDeleteTrack={handleDeleteTrack}
+            onListenAlone={handleListenAlone}
+            presentUids={new Set(avatars.map((a) => a.uid))}
+            earTrackId={ear?.id || ''}
           />
 
           <ChatDrawer
@@ -1831,54 +2032,40 @@ export default function App() {
 
                 {/* Club Pose & Camera Controls */}
                 <div className="flex items-center gap-1 bg-[#151b2b] p-1 rounded-lg border border-white/5 shrink-0">
-                  {(
-                    [
-                      { id: 'idle', label: '서기', Icon: UserIcon },
-                      { id: 'vibe', label: '리듬', Icon: Sparkles },
-                      { id: 'sit', label: '앉기', Icon: Armchair },
-                      { id: 'drink', label: '한잔', Icon: Wine },
-                    ] as const
-                  ).map(({ id, label, Icon }) => {
-                    const active = myAvatar?.pose === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => (id === 'sit' ? setSitRequest((n) => n + 1) : void handleSetPose(id))}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'bg-amber-500 text-slate-950'
-                            : 'text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })}
-
-                  <div className="flex items-center border-l border-white/10 pl-1 ml-0.5 gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleGesture('clap')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md text-slate-300 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Hand className="w-3.5 h-3.5" />
-                      <span>박수</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleGesture('cheers', nearbyAvatar)}
-                      disabled={!nearbyAvatar}
-                      title={nearbyAvatar ? `${nearbyAvatar.nickname}님과 짠` : '옆에 사람이 있어야 짠할 수 있어요'}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${
-                        nearbyAvatar ? 'bg-rose-500 text-white hover:bg-rose-400' : 'text-slate-500'
-                      }`}
-                    >
-                      <Beer className="w-3.5 h-3.5" />
-                      <span>{nearbyAvatar ? `${nearbyAvatar.nickname.slice(0, 6)}와 짠` : '짠'}</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleSetPose(myAvatar?.pose === 'vibe' ? 'idle' : 'vibe')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      myAvatar?.pose === 'vibe' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>리듬</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => (earOn ? handleRemoveEar() : startEar(null))}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      earOn ? 'bg-white text-slate-900' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Headphones className="w-3.5 h-3.5" />
+                    <span>{earOn ? '에어팟 빼기' : '에어팟 끼기'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!earOn) startEar(null);
+                      handleShareEar();
+                    }}
+                    title={nearbyAvatar ? `${nearbyAvatar.nickname}님에게 에어팟 한쪽 건네기` : '옆에 사람이 있어야 해요'}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+                      nearbyAvatar ? 'bg-sky-400 text-slate-950 hover:bg-sky-300' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>{nearbyAvatar ? `${nearbyAvatar.nickname.slice(0, 5)}와 나눠끼기` : '에어팟 나눠끼기'}</span>
+                  </button>
                 </div>
 
                 {/* Quick Chat & Drawer Actions */}
@@ -1914,7 +2101,7 @@ export default function App() {
                     }`}
                   >
                     <Music2 className="w-3.5 h-3.5" />
-                    <span>신청곡</span>
+                    <span>TOP 리스트</span>
                     <span className="font-mono-num">{queuedCount}</span>
                   </button>
 

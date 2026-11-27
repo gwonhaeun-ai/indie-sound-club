@@ -8,6 +8,8 @@ const PLAY_SECONDS = 30;
 const inClaudePreview = () => typeof (window as unknown as { claude?: { use?: unknown } }).claude?.use === 'function';
 
 interface Props {
+  /** 에어팟 모드일 때 카드 숨기기 (재생은 음소거로 유지) */
+  collapsed?: boolean;
   room: RoomState | null;
   volume: number;
   muted: boolean;
@@ -21,7 +23,7 @@ interface Props {
  * 모든 관객이 같은 곡/같은 지점을 듣도록 startedAt 기준으로 시작 위치를 맞춥니다.
  * Spotify·SoundCloud 는 작은 임베드, 멜론 등은 원곡 링크로 안내합니다.
  */
-export function MusicPlayerEmbed({ room, volume, muted, onVolumeChange, onToggleMute, onTrackEnded }: Props) {
+export function MusicPlayerEmbed({ room, volume, muted, collapsed, onVolumeChange, onToggleMute, onTrackEnded }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const endedForRef = useRef<string>('');
   const [ready, setReady] = useState(false);
@@ -109,7 +111,7 @@ export function MusicPlayerEmbed({ room, volume, muted, onVolumeChange, onToggle
 
   if (!room?.currentTrackId) {
     return (
-      <div className="fixed left-4 top-28 z-20 w-[min(280px,calc(100vw-2rem))] bg-[#0e121d]/92 border border-white/10 rounded-xl px-3.5 py-3 shadow-lg">
+      <div className={`fixed left-4 top-28 z-20 w-[min(280px,calc(100vw-2rem))] bg-[#0e121d]/92 border border-white/10 rounded-xl px-3.5 py-3 shadow-lg ${collapsed ? 'hidden' : ''}`}>
         <div className="flex items-center gap-2 text-xs text-slate-400">
           <Speaker className="w-4 h-4 text-slate-500" />
           클럽 스피커 대기 중
@@ -119,12 +121,12 @@ export function MusicPlayerEmbed({ room, volume, muted, onVolumeChange, onToggle
   }
 
   return (
-    <div className="fixed left-4 top-28 z-20 w-[min(280px,calc(100vw-2rem))] bg-[#0e121d]/92 border border-white/10 rounded-xl px-3.5 py-3 shadow-lg space-y-2.5">
+    <div className={`fixed left-4 top-28 z-20 w-[min(280px,calc(100vw-2rem))] bg-[#0e121d]/92 border border-white/10 rounded-xl px-3.5 py-3 shadow-lg space-y-2.5 ${collapsed ? 'invisible pointer-events-none' : ''}`}>
       {room.bandImageUrl && !imgFailed ? (
         <img
           key={room.bandImageUrl}
           src={room.bandImageUrl}
-          alt={`${room.currentArtist} 아티스트 이미지`}
+          alt=""
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
           className="w-full h-28 object-cover rounded-lg border border-white/10"

@@ -260,6 +260,7 @@ export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, li
           hair={hair}
           hat={avatar.hatType}
           glasses={avatar.hasGlasses}
+          earbuds={(avatar.earbuds === 1 ? 1 : avatar.earbuds ? 2 : 0) as 0 | 1 | 2}
         />
 
         {!hidden && (
@@ -270,6 +271,11 @@ export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, li
                   {avatar.chatBubble}
                 </div>
               )}
+              {avatar.earbuds ? (
+                <div className="px-2 py-0.5 text-[11px] rounded-md bg-white/90 text-slate-900 whitespace-nowrap max-w-[180px] truncate">
+                  🎧 {avatar.earbuds === 1 ? '나눠 듣는 중' : avatar.earTitle ? avatar.earTitle : '에어팟 끼는 중'}
+                </div>
+              ) : null}
               <div
                 className={`px-2 py-0.5 text-[12px] font-semibold rounded-md whitespace-nowrap ${
                   isMe ? 'bg-amber-500 text-slate-950' : 'bg-black/60 text-slate-100'
