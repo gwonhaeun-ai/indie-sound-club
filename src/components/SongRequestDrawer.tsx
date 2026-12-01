@@ -365,12 +365,14 @@ export function SongRequestDrawer({
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             maxLength={SCHEMA_LIMITS.URL_MAX - 20}
-            placeholder="https://www.youtube.com/… 또는 soundcloud.com/…"
+            placeholder="soundcloud.com/… (광고 없음) 또는 youtube.com/…"
             className={inputCls}
           />
           {platform && (
             <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
               {getPlatformLabel(platform)} 링크로 인식했어요
+              {platform === 'soundcloud' && <span className="text-emerald-300">· 광고 없이 재생돼요 👍</span>}
+              {platform === 'youtube' && <span className="text-amber-300/90">· 광고가 나올 수 있어요</span>}
               {lookingUp && (
                 <>
                   <Loader2 className="w-3 h-3 animate-spin" /> 곡 정보 읽는 중

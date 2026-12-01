@@ -3,6 +3,7 @@ import { ExternalLink, Speaker, Volume2, VolumeX } from 'lucide-react';
 import { RoomState } from '../types/metaverse';
 import { getPlatformLabel, getSpotifyEmbedUrl } from '../utils/musicPlatforms';
 import { readHighlight } from '../utils/highlight';
+import { SoundCloudPlayer } from './SoundCloudPlayer';
 
 const inClaudePreview = () => typeof (window as unknown as { claude?: { use?: unknown } }).claude?.use === 'function';
 
@@ -35,7 +36,9 @@ export function MusicPlayerEmbed({ room, volume, muted, collapsed, onVolumeChang
   const [imgFailed, setImgFailed] = useState(false);
   useEffect(() => setImgFailed(false), [room?.bandImageUrl]);
 
-  const youtubeId = room?.currentYoutubeId || '';
+  // 사운드클라우드 링크면 광고 없는 사운드클라우드로 틀고, 유튜브는 예비로만
+  const isSoundCloud = room?.currentPlatform === 'soundcloud' && Boolean(room?.currentUrl);
+  const youtubeId = isSoundCloud ? '' : room?.currentYoutubeId || '';
   const trackId = room?.currentTrackId || '';
   const isPlaying = Boolean(room?.isPlaying);
 
@@ -142,9 +145,7 @@ export function MusicPlayerEmbed({ room, volume, muted, collapsed, onVolumeChang
 
   const spotifyEmbed = room?.currentPlatform === 'spotify' ? getSpotifyEmbedUrl(room.currentUrl) : null;
   const soundcloudEmbed =
-    room?.currentPlatform === 'soundcloud' && !youtubeId && room.currentUrl
-      ? `https://w.soundcloud.com/player/?url=${encodeURIComponent(room.currentUrl)}&auto_play=${isPlaying}&visual=false&show_comments=false`
-      : null;
+    isSoundCloud && room?.currentUrl ? room.currentUrl : null;
 
   if (!room?.currentTrackId) {
     return (
@@ -232,7 +233,16 @@ export function MusicPlayerEmbed({ room, volume, muted, collapsed, onVolumeChang
           loading="lazy"
         />
       ) : soundcloudEmbed ? (
-        <iframe title="SoundCloud" src={soundcloudEmbed} className="w-full h-[80px] rounded-lg border-0" allow="autoplay" />
+        <SoundCloudPlayer
+          url={soundcloudEmbed}
+          startSec={startSeconds}
+          hlSec={readHighlight(room.currentUrl)}
+          playing={isPlaying && !collapsed}
+          volume={volume}
+          muted={muted}
+          onProgress={onProgress}
+          onEnded={onTrackEnded}
+        />
       ) : (
         <a
           href={room.currentUrl}
