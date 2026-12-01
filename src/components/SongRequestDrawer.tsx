@@ -312,7 +312,7 @@ export function SongRequestDrawer({
             {roomName} TOP 리스트
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            추천 많은 순이에요. 클럽 스피커는 이 순위대로 30초씩 틀고, 🎧 듣기를 누르면 에어팟으로 나만 들어요.
+            추천 많은 순이에요. 클럽 스피커는 이 순위대로 한 곡씩 틀고(10곡까지는 1분, 그보다 많으면 30초), 🎧 듣기를 누르면 에어팟으로 나만 들어요.
           </p>
         </div>
         <button
@@ -449,7 +449,7 @@ export function SongRequestDrawer({
               className={inputCls}
             />
             <span className="text-[11px] text-slate-400 whitespace-nowrap">
-              {hlSeconds !== null && hlSeconds > 0 ? `${formatClock(hlSeconds)}부터 30초` : '비우면 처음부터 30초'}
+              {hlSeconds !== null && hlSeconds > 0 ? `${formatClock(hlSeconds)}부터 재생` : '비우면 처음부터 재생'}
             </span>
           </div>
 

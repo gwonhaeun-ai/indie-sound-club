@@ -15,6 +15,7 @@ import { BandMember } from './scene/BandMember';
 import { LedBoard } from './scene/LedBoard';
 import { Box } from './scene/Voxel';
 import { Decor } from './scene/Decor';
+import { FlyingPods } from './scene/FlyingPods';
 import { ArtistScreens } from './scene/ArtistScreens';
 
 interface Props {
@@ -765,6 +766,7 @@ export function ClubScene(props: Props) {
             />
           );
         })}
+        <FlyingPods avatars={avatars} listener={motion} />
 
         <LocalController
           motion={motion}

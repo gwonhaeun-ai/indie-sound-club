@@ -86,3 +86,51 @@ export function playCheers(gainScale = 1) {
 export function distanceGain(d: number) {
   return Math.max(0, 1 - d / 18) ** 1.3;
 }
+
+function tone(c: AudioContext, t: number, f0: number, f1: number, dur: number, gain: number, type: OscillatorType = 'sine') {
+  const o = c.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = c.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(gain, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+  o.connect(g).connect(master!);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+
+/** 에어팟 낄 때 "뽁" */
+export function playPodIn(gainScale = 1) {
+  const c = audio();
+  if (!c || gainScale <= 0.02) return;
+  const t = c.currentTime + 0.01;
+  tone(c, t, 380, 900, 0.09, 0.35 * gainScale);
+  tone(c, t + 0.07, 1300, 1700, 0.12, 0.12 * gainScale, 'triangle');
+}
+
+/** 에어팟 뺄 때 "뾱" (내려가는 소리) */
+export function playPodOut(gainScale = 1) {
+  const c = audio();
+  if (!c || gainScale <= 0.02) return;
+  const t = c.currentTime + 0.01;
+  tone(c, t, 900, 320, 0.11, 0.3 * gainScale);
+}
+
+/** 에어팟 건넬 때 "띠링~" (휙 날아가는 소리 + 반짝) */
+export function playShareSend(gainScale = 1) {
+  const c = audio();
+  if (!c || gainScale <= 0.02) return;
+  const t = c.currentTime + 0.01;
+  tone(c, t, 500, 1400, 0.35, 0.12 * gainScale, 'triangle');
+  [1568, 2093, 2637].forEach((f, i) => tone(c, t + 0.32 + i * 0.07, f, f, 0.35, 0.12 * gainScale));
+}
+
+/** 같이 듣기 수락 "뾰로롱" */
+export function playShareAccept(gainScale = 1) {
+  const c = audio();
+  if (!c || gainScale <= 0.02) return;
+  const t = c.currentTime + 0.01;
+  [1047, 1319, 1568, 2093].forEach((f, i) => tone(c, t + i * 0.08, f, f * 1.01, 0.4, 0.13 * gainScale));
+}

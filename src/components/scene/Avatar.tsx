@@ -180,6 +180,11 @@ export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, li
       if (isPlaying) sway = Math.sin(t * 2.2) * 0.04;
     }
 
+    if (avatar.shareAt && Date.now() - avatar.shareAt < 1600) {
+      // 에어팟 건네기: 오른손을 앞으로 쭉
+      armRx = -1.45;
+      armRz = -0.1;
+    }
     if (gesture === 'cheers') {
       // 잔을 앞으로 높이 들고 살짝 부딪히는 동작
       armRx = -1.9 + Math.sin(t * 10) * 0.08;
@@ -273,7 +278,7 @@ export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, li
               )}
               {avatar.earbuds ? (
                 <div className="px-2 py-0.5 text-[11px] rounded-md bg-white/90 text-slate-900 whitespace-nowrap max-w-[180px] truncate">
-                  🎧 {avatar.earbuds === 1 ? '나눠 듣는 중' : avatar.earTitle ? avatar.earTitle : '에어팟 끼는 중'}
+                  <span className="ear-notes">{avatar.earbuds === 1 ? '🎧💕' : '🎧'}</span> {avatar.earbuds === 1 ? '나눠 듣는 중 ♪' : avatar.earTitle ? avatar.earTitle : '에어팟 끼는 중'}
                 </div>
               ) : null}
               <div

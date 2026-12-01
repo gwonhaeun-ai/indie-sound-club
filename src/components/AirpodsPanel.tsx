@@ -64,7 +64,7 @@ export function AirpodsPanel({
       return;
     }
     setSrc(
-      `https://www.youtube.com/embed/${encodeURIComponent(ear.youtubeId)}?enablejsapi=1&autoplay=1&playsinline=1&controls=0&start=${start}&origin=${encodeURIComponent(window.location.origin)}`,
+      `https://www.youtube.com/embed/${encodeURIComponent(ear.youtubeId)}?enablejsapi=1&autoplay=1&playsinline=1&controls=1&rel=0&start=${start}&origin=${encodeURIComponent(window.location.origin)}`,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ear?.youtubeId, ear?.startMs]);
@@ -207,7 +207,7 @@ export function AirpodsPanel({
             }, 600);
           }}
           allow="autoplay; encrypted-media"
-          className="absolute w-px h-px opacity-0 pointer-events-none -left-[9999px]"
+          className="w-full h-[200px] rounded-lg border border-white/10 bg-black"
         />
       )}
     </div>

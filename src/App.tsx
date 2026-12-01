@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { setSfxVolume, unlockAudio } from './utils/sfx';
+import { playPodIn, playPodOut, playShareAccept, setSfxVolume, unlockAudio } from './utils/sfx';
 import {
   User,
   onAuthStateChanged,
@@ -87,7 +87,8 @@ import { CharacterModal } from './components/CharacterModal';
 import { ChatDrawer } from './components/ChatDrawer';
 
 /** 한 곡당 무대 재생 시간 (초) */
-export const PLAY_SECONDS = 30;
+/** 리스트가 짧으면 1분, 10곡 넘게 쌓이면 30초씩 */
+export const playSecondsFor = (listLength: number) => (listLength <= 10 ? 60 : 30);
 /** 말풍선 표시 시간 (ms) */
 export const BUBBLE_MS = 6000;
 export const CHEERS_PREFIX = '🥂';
@@ -170,6 +171,9 @@ export default function App() {
   const [room, setRoom] = useState<RoomState | null>(null);
   const [avatars, setAvatars] = useState<AvatarState[]>([]);
   const [queue, setQueue] = useState<TrackRequest[]>([]);
+  const playSeconds = playSecondsFor(queue.length);
+  const PLAY_SECONDS = playSeconds;
+  const [contentSec, setContentSec] = useState(0); // 광고 뺀 실제 곡 재생 시간
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [fatalError, setFatalError] = useState<Error | null>(null);
   const [syncNotice, setSyncNotice] = useState<string>('');
@@ -1384,6 +1388,7 @@ export default function App() {
 
   const startEar = (t: EarTrack | null) => {
     unlockAudio();
+    if (!earOn) playPodIn();
     setEarOn(true);
     setEar(t);
     setShareWith('');
@@ -1425,6 +1430,7 @@ export default function App() {
   };
 
   const handleRemoveEar = () => {
+    playPodOut();
     setEarOn(false);
     setEar(null);
     setShareWith('');
@@ -1471,6 +1477,7 @@ export default function App() {
     setShareInvite(null);
     if (!a || !a.earTitle) return;
     unlockAudio();
+    playShareAccept();
     const t: EarTrack = {
       id: `shared_${a.uid}`,
       title: a.earTitle,
@@ -1551,19 +1558,37 @@ export default function App() {
 
   const partnerName = shareWith ? avatars.find((a) => a.uid === shareWith)?.nickname || '' : '';
 
-  // 한 곡은 PLAY_SECONDS 초만 연주하고 다음 신청곡으로
+  // 한 곡은 playSeconds 초만 연주하고 다음 곡으로.
+  // 유튜브는 광고가 끝나고 실제 곡이 흐른 시간(contentSec)으로 세고, 플레이어가 없으면 시계로 셈
   const startedAtMs =
     room?.startedAt && typeof room.startedAt.toMillis === 'function' ? room.startedAt.toMillis() : 0;
+  const skippedForRef = useRef('');
+  useEffect(() => {
+    setContentSec(0);
+  }, [room?.currentTrackId, startedAtMs]);
+  const isLeader = Boolean(user) && [...avatars.map((a) => a.uid)].sort()[0] === user?.uid;
+  const advanceOnce = useCallback(() => {
+    const key = `${room?.currentTrackId}:${startedAtMs}`;
+    if (skippedForRef.current === key) return;
+    skippedForRef.current = key;
+    skipNextRef.current();
+  }, [room?.currentTrackId, startedAtMs]);
+  // 실제 곡 시간 기준
+  useEffect(() => {
+    if (!room?.isPlaying || !room.currentTrackId) return;
+    if (contentSec >= playSeconds + (isLeader ? 0 : 6)) advanceOnce();
+  }, [contentSec, playSeconds, isLeader, room?.isPlaying, room?.currentTrackId, advanceOnce]);
+  // 안전장치: 플레이어 신호가 없을 때(유튜브가 아니거나 막힌 경우) 시계 기준
   useEffect(() => {
     if (!user || !room?.isPlaying || !room.currentTrackId || bootstrappedRoomId !== currentRoomId) return;
     const started = startedAtMs || Date.now();
-    // 여러 명이 동시에 넘기지 않도록: uid 가 가장 앞선 사람이 먼저, 나머지는 늦으면 대신
-    const leader = [...avatars.map((a) => a.uid)].sort()[0] === user.uid;
-    const wait = Math.max(0, started + PLAY_SECONDS * 1000 - Date.now()) + (leader ? 300 : 4000 + Math.random() * 3000);
-    const id = window.setTimeout(() => skipNextRef.current(), wait);
+    const adGrace = room.currentYoutubeId ? 45 : 0;
+    const wait =
+      Math.max(0, started + (playSeconds + adGrace) * 1000 - Date.now()) + (isLeader ? 300 : 4000 + Math.random() * 3000);
+    const id = window.setTimeout(advanceOnce, wait);
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, room?.isPlaying, room?.currentTrackId, startedAtMs, bootstrappedRoomId, currentRoomId]);
+  }, [user, room?.isPlaying, room?.currentTrackId, startedAtMs, bootstrappedRoomId, currentRoomId, isLeader]);
 
   // 스피커가 비어 있고 리스트에 곡이 있으면 1위부터 틀기
   useEffect(() => {
@@ -1580,7 +1605,9 @@ export default function App() {
     const id = window.setInterval(() => setNowTick(Date.now()), 500);
     return () => window.clearInterval(id);
   }, []);
-  const playElapsed = room?.isPlaying && startedAtMs ? Math.min(PLAY_SECONDS, (nowTick - startedAtMs) / 1000) : 0;
+  const playElapsed = room?.isPlaying
+    ? Math.min(PLAY_SECONDS, contentSec > 0 ? contentSec : startedAtMs ? (nowTick - startedAtMs) / 1000 : 0)
+    : 0;
 
   const handleQuickChatSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1898,6 +1925,8 @@ export default function App() {
             volume={volume}
             muted={muted || earOn}
             collapsed={earOn}
+            playSeconds={playSeconds}
+            onProgress={setContentSec}
             onVolumeChange={(v) => {
               setVolume(v);
               if (v > 0 && muted) setMuted(false);
@@ -1961,7 +1990,7 @@ export default function App() {
             {!dockCollapsed && (
               <div className="relative overflow-hidden w-full bg-[#0e121d]/95 border border-white/10 rounded-2xl px-4 py-3 shadow-2xl flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
                 {room?.currentTrackId && room.isPlaying && (
-                  <div className="absolute top-0 inset-x-0 h-1 bg-white/5" title="한 곡당 30초">
+                  <div className="absolute top-0 inset-x-0 h-1 bg-white/5" title={`한 곡당 ${playSeconds}초`}>
                     <div
                       className="h-full bg-amber-500 transition-[width] duration-500 ease-linear"
                       style={{ width: `${(playElapsed / PLAY_SECONDS) * 100}%` }}
