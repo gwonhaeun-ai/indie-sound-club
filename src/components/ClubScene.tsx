@@ -39,6 +39,10 @@ interface Props {
   sitRequest?: number;
   /** 지금 곡 아티스트 사진 */
   artistImageUrl?: string;
+  /** 홍보 무대: 무대에 올라간 사람 */
+  stagePerformerUid?: string;
+  stagePerformerName?: string;
+  stageNote?: string;
 }
 
 // ---------- 공간 설정 ----------
@@ -530,10 +534,12 @@ function Band({
   members,
   activeCount,
   isPlaying,
+  hideVocal,
 }: {
   members: BandMemberVisual[];
   activeCount: number;
   isPlaying: boolean;
+  hideVocal?: boolean;
 }) {
   const byRole = (role: BandMemberVisual['role']) => members.find((m) => m.role === role);
   const order: BandMemberVisual['role'][] = ['vocal', 'guitar', 'bass', 'drums'];
@@ -548,7 +554,11 @@ function Band({
     <group>
       {order.map((role) => {
         const m = byRole(role);
-        if (!m || !active.has(role)) return null;
+        if (!m) return null;
+        // 홍보 무대면 보컬 자리는 올린 사람이 서고, 밴드는 뒤에서 반주
+        if (hideVocal) {
+          if (role === 'vocal') return null;
+        } else if (!active.has(role)) return null;
         return <BandMember key={role} member={m} position={spots[role]} isPlaying={isPlaying} />;
       })}
     </group>
@@ -604,6 +614,32 @@ export function ClubScene(props: Props) {
   const me = avatars.find((a) => a.uid === currentUid) || null;
 
   const motion = useRef<LocalMotion>({ x: me?.x ?? 0, z: me?.z ?? 2.2, rotY: me?.rotY ?? Math.PI, moving: false });
+  const { stagePerformerUid = '', stagePerformerName = '', stageNote = '' } = props;
+  const iAmOnStage = Boolean(stagePerformerUid) && stagePerformerUid === currentUid;
+  const beforeStage = useRef<{ x: number; z: number; rotY: number } | null>(null);
+  // 내 곡 차례: 무대 마이크 앞으로 올라갔다가, 끝나면 원래 자리로
+  useEffect(() => {
+    const m = motion.current;
+    if (iAmOnStage) {
+      if (!beforeStage.current) beforeStage.current = { x: m.x, z: m.z, rotY: m.rotY };
+      target.current = null;
+      m.x = 0;
+      m.z = -8.75;
+      m.rotY = 0;
+      m.moving = false;
+      lastLocalInput.current = Date.now();
+      props.onLocalMove(0, -8.75, 0);
+    } else if (beforeStage.current) {
+      const b = beforeStage.current;
+      beforeStage.current = null;
+      m.x = b.x;
+      m.z = b.z;
+      m.rotY = b.rotY;
+      lastLocalInput.current = Date.now();
+      props.onLocalMove(b.x, b.z, b.rotY);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [iAmOnStage]);
   const target = useRef<THREE.Vector3 | null>(null);
   const pending = useRef<Pending>(null);
   const yawDelta = useRef(0);
@@ -737,12 +773,23 @@ export function ClubScene(props: Props) {
           currentArtist={currentArtist}
           queue={queue}
           isPlaying={isPlaying}
+          performerName={stagePerformerName}
         />
 
         <ArtistScreens url={currentTitle ? artistImageUrl : ''} />
         <Decor isPlaying={isPlaying} />
 
+        {stagePerformerUid && (
+          <group>
+            <pointLight position={[0, 3.2, -7.6]} intensity={18} distance={6} decay={1.6} color="#fff1c1" />
+            <mesh position={[0, 0.62, -8.75]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.9, 32]} />
+              <meshBasicMaterial color="#fde68a" transparent opacity={0.35} toneMapped={false} depthWrite={false} />
+            </mesh>
+          </group>
+        )}
         <Band
+          hideVocal={Boolean(stagePerformerUid)}
           members={bandMembers}
           activeCount={currentTitle ? bandActiveCount : 4}
           isPlaying={isPlaying && Boolean(currentTitle)}
@@ -771,7 +818,7 @@ export function ClubScene(props: Props) {
         <LocalController
           motion={motion}
           cameraMode={cameraMode}
-          enabled={Boolean(me)}
+          enabled={Boolean(me) && !iAmOnStage}
           target={target}
           pending={pending}
           onLocalMove={handleMove}

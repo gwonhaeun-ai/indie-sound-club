@@ -195,6 +195,8 @@ export interface TrackRequest {
   bandMembers: BandMemberVisual[];
   requesterUid: string;
   requesterName: string;
+  /** 홍보 무대: 곡 차례에 올린 사람이 직접 무대에 올라감 */
+  promoStage?: boolean;
   status: TrackStatus;
   votes: number;
   createdAt: Timestamp | null;

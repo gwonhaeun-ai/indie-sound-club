@@ -33,6 +33,7 @@ interface Props {
     companionYoutubeUrl: string;
     note: string;
     lineup: number;
+    promoStage?: boolean;
   }) => Promise<void>;
   onUpvoteTrack: (track: TrackRequest) => Promise<void>;
   onDeleteTrack: (track: TrackRequest) => Promise<void>;
@@ -78,6 +79,7 @@ export function SongRequestDrawer({
   const [artist, setArtist] = useState('');
   const [note, setNote] = useState('');
   const [lineupPick, setLineupPick] = useState(0); // 0 = 이름으로 자동
+  const [promoStage, setPromoStage] = useState(false);
   const [highlight, setHighlight] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -170,8 +172,10 @@ export function SongRequestDrawer({
         companionYoutubeUrl: companion.trim() ? withHighlight(companion.trim(), hlSeconds) : '',
         note,
         lineup: lineupPick || guessLineup(artist),
+        promoStage,
       });
       setLineupPick(0);
+      setPromoStage(false);
       setUrl('');
       setCompanion('');
       setTitle('');
@@ -455,12 +459,31 @@ export function SongRequestDrawer({
             </span>
           </div>
 
+          <label
+            className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+              promoStage ? 'bg-amber-500/15 border-amber-400/60' : 'bg-white/5 border-white/10 hover:bg-white/10'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={promoStage}
+              onChange={(e) => setPromoStage(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-amber-500"
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-slate-100">🎤 홍보 무대 (내 노래예요)</span>
+              <span className="block text-[11px] text-slate-400 leading-relaxed">
+                내 곡 차례가 되면 내 캐릭터가 무대 마이크 앞에 올라가요. 채팅을 치면 무대 위 큰 말풍선으로 관객에게 말할 수 있어요. 그때 클럽에 없으면 밴드가 대신 연주해요.
+              </span>
+            </span>
+          </label>
+
           <input
             type="text"
             value={note}
             onChange={(e) => setNote(e.target.value)}
             maxLength={SCHEMA_LIMITS.NOTE_MAX}
-            placeholder={promo ? '홍보 한마디 (공연 일정, SNS 등)' : '신청 한마디 (선택)'}
+            placeholder={promoStage ? '홍보 한마디 (공연 일정, SNS 등) · 전광판에 떠요' : '신청 한마디 (선택)'}
             className={inputCls}
           />
 

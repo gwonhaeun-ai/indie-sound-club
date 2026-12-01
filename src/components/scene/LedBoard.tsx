@@ -13,6 +13,7 @@ interface Props {
   currentArtist: string;
   queue: TrackRequest[];
   isPlaying: boolean;
+  performerName?: string;
 }
 
 const FONT = '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
@@ -26,7 +27,7 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, maxW: number): str
 
 /** 무대 위 전광판: 지금 곡(NOW) + 다음 곡(NEXT). 선착순 방은 홍보 문구도 표시 */
 export function LedBoard(props: Props) {
-  const { position, width, height, accent, roomName, queueMode, currentTitle, currentArtist, queue, isPlaying } = props;
+  const { position, width, height, accent, roomName, queueMode, currentTitle, currentArtist, queue, isPlaying, performerName = "" } = props;
   const W = 1280;
   const H = Math.round((W * height) / width);
 
@@ -40,7 +41,7 @@ export function LedBoard(props: Props) {
     return { canvas: c, texture: tex };
   }, [W, H]);
 
-  const promo = false;
+  const promo = Boolean(performerName);
   void queueMode;
   // TOP 리스트 순위대로: 지금 곡 다음 순위 2곡
   const curIdx = queue.findIndex((t) => t.title === currentTitle && t.artist === currentArtist);
@@ -62,7 +63,7 @@ export function LedBoard(props: Props) {
       ctx.fillStyle = accent;
       ctx.font = `700 34px ${FONT}`;
       ctx.fillText(
-        fitText(ctx, `${roomName} · TOP 리스트 순위대로`, W - pad * 2),
+        fitText(ctx, promo ? `🎤 홍보 무대 ON STAGE · ${performerName}` : `${roomName} · TOP 리스트 순위대로`, W - pad * 2),
         pad,
         66,
       );
@@ -86,9 +87,9 @@ export function LedBoard(props: Props) {
       ctx.font = `600 32px ${FONT}`;
       const nextText = next.length
         ? `NEXT: ${next
-            .map((t) => `${t.title} — ${t.artist}${promo ? '' : ` (♥${t.votes})`}`)
+            .map((t) => `${t.title} — ${t.artist} (♥${t.votes})`)
             .join('   /   ')}`
-        : `NEXT: ${promo ? '홍보할 내 노래를 올려주세요' : '다음 신청곡을 기다리고 있습니다'}`;
+        : 'NEXT: TOP 리스트에 다음 곡을 올려주세요';
       ctx.fillText(fitText(ctx, nextText, W - pad * 2), pad, y);
       texture.needsUpdate = true;
     };
@@ -99,7 +100,7 @@ export function LedBoard(props: Props) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvas, texture, accent, roomName, promo, currentTitle, currentArtist, key, isPlaying]);
+  }, [canvas, texture, accent, roomName, promo, performerName, currentTitle, currentArtist, key, isPlaying]);
 
   return (
     <group position={position}>

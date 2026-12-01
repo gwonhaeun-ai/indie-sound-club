@@ -1100,6 +1100,7 @@ export default function App() {
     companionYoutubeUrl: string;
     note: string;
     lineup: number;
+    promoStage?: boolean;
   }) => {
     if (!user || bootstrappedRoomId !== currentRoomId) return;
     const parsed = await resolveMusicLinkMetadata(payload.url, payload.companionYoutubeUrl);
@@ -1141,6 +1142,7 @@ export default function App() {
       bandMembers: bandAnalysis.members,
       requesterUid: user.uid,
       requesterName: requesterName || '인디리스너',
+      promoStage: Boolean(payload.promoStage),
       status: 'queued',
       votes: 1,
     };
@@ -1617,6 +1619,11 @@ export default function App() {
 
   const currentAmbience = user ? room?.ambience || 'club' : guestAmbience;
   const queuedCount = queue.length;
+  // 홍보 무대: 지금 곡이 '홍보 무대' 로 올라왔고 올린 사람이 클럽에 있으면 그 사람이 무대에 섬
+  const currentTrack = room?.currentTrackId ? queue.find((t) => t.id === room.currentTrackId) : undefined;
+  const stagePerformer =
+    currentTrack?.promoStage && room?.isPlaying ? avatars.find((a) => a.uid === currentTrack.requesterUid) : undefined;
+  const iAmOnStage = Boolean(user && stagePerformer?.uid === user.uid);
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#090b12] text-slate-100">
@@ -1640,7 +1647,16 @@ export default function App() {
         onSeat={handleSeat}
         sitRequest={sitRequest}
         artistImageUrl={room?.bandImageUrl || ''}
+        stagePerformerUid={stagePerformer?.uid || ''}
+        stagePerformerName={stagePerformer?.nickname || ''}
+        stageNote={stagePerformer ? currentTrack?.note || '' : ''}
       />
+
+      {iAmOnStage && (
+        <div className="fixed top-28 left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-xl bg-amber-400 text-slate-950 text-sm font-semibold shadow-xl text-center">
+          🎤 지금 무대 위예요! 아래 말풍선 칸에 쓰면 관객에게 크게 보여요
+        </div>
+      )}
 
       {/* Always-accessible 3rd / 1st Person View Switcher */}
       <div className="fixed right-4 top-16 z-20 flex items-center gap-1 p-1 bg-[#0e121d]/92 border border-white/10 rounded-xl shadow-lg">

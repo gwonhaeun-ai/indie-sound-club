@@ -115,7 +115,7 @@ export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, li
 
     let walking = false;
     if (motion) {
-      g.position.set(motion.current.x, 0, motion.current.z);
+      g.position.set(motion.current.x, g.position.y, motion.current.z);
       g.rotation.y = motion.current.rotY;
       walking = motion.current.moving;
     } else {
@@ -134,6 +134,12 @@ export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, li
       dr = Math.atan2(Math.sin(dr), Math.cos(dr));
       g.rotation.y += dr * k;
     }
+
+    // 무대 위(z < -7.5, 무대 폭 안)면 무대 높이만큼 올라서기
+    const onStageNow = g.position.z < -7.4 && Math.abs(g.position.x) < 6;
+    const far = !motion && Math.hypot(avatar.x - g.position.x, avatar.z - g.position.z) > 3;
+    if (far) g.position.set(avatar.x, g.position.y, avatar.z);
+    g.position.y += ((onStageNow ? 0.6 : 0) - g.position.y) * Math.min(1, delta * 8);
 
     const b = body.current;
     if (!b || !legL.current || !legR.current || !armL.current || !armR.current) return;
@@ -275,7 +281,14 @@ export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, li
           <Html position={[0, 2.12, 0]} center zIndexRange={[15, 0]} distanceFactor={9} style={{ pointerEvents: 'none' }}>
             <div className="flex flex-col items-center gap-1 select-none" style={{ transform: 'translateY(-50%)' }}>
               {showBubble && (
-                <div className="max-w-[200px] w-max px-3 py-1.5 text-[13px] leading-snug text-slate-900 bg-white rounded-xl shadow-lg break-words text-center">
+                <div
+                  className={`w-max break-words text-center rounded-xl shadow-lg leading-snug ${
+                    avatar.z < -7.4 && Math.abs(avatar.x) < 6
+                      ? 'max-w-[280px] px-4 py-2 text-[17px] font-semibold text-slate-900 bg-amber-200 ring-2 ring-amber-400'
+                      : 'max-w-[200px] px-3 py-1.5 text-[13px] text-slate-900 bg-white'
+                  }`}
+                >
+                  {avatar.z < -7.4 && Math.abs(avatar.x) < 6 ? '🎤 ' : ''}
                   {avatar.chatBubble}
                 </div>
               )}
