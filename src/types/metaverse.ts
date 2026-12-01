@@ -161,6 +161,10 @@ export interface AvatarState {
   lastActiveAt: Timestamp | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
+  /** 머리 모양 / 머리색 / 바지색 (없으면 uid 로 자동) */
+  hairStyle?: HairStyle;
+  hairColor?: string;
+  pantsColor?: string;
   /** 에어팟: 0 없음, 1 한쪽(나눠 듣기), 2 양쪽 */
   earbuds?: number;
   earTitle?: string;
@@ -216,6 +220,49 @@ export function clampStr(val: string, maxLen: number): string {
 
 export function sanitizeHexColor(val: string, fallback: string): string {
   return SCHEMA_LIMITS.HEX_COLOR_REGEX.test(val) ? val : fallback;
+}
+
+export type HairStyle = 'short' | 'medium' | 'long' | 'bob' | 'curly';
+
+export const HAIR_STYLE_OPTIONS: { id: HairStyle; label: string }[] = [
+  { id: 'short', label: '짧은 머리' },
+  { id: 'medium', label: '중단발' },
+  { id: 'bob', label: '단발' },
+  { id: 'long', label: '긴 머리' },
+  { id: 'curly', label: '뽀글 펌' },
+];
+
+export const HAIR_PALETTE = [
+  { label: '흑발', hex: '#1c1917' },
+  { label: '다크 브라운', hex: '#3f2a1d' },
+  { label: '밀크 브라운', hex: '#8b5a2b' },
+  { label: '애쉬 블론드', hex: '#d6c7a1' },
+  { label: '핑크', hex: '#f9a8d4' },
+  { label: '민트', hex: '#5eead4' },
+  { label: '블루', hex: '#3b82f6' },
+  { label: '레드', hex: '#b91c1c' },
+];
+
+export const PANTS_PALETTE = [
+  { label: '네이비', hex: '#1e293b' },
+  { label: '블랙', hex: '#111827' },
+  { label: '데님', hex: '#3b5b8c' },
+  { label: '베이지', hex: '#c8b38a' },
+  { label: '카키', hex: '#4d5b3a' },
+  { label: '화이트', hex: '#e5e7eb' },
+];
+
+/** 캐릭터 꾸미기 값 (입장 화면 + 내 캐릭터 메뉴 공통) */
+export interface AvatarLook {
+  nickname: string;
+  jacketColor: string;
+  skinColor: string;
+  hatType: HatType;
+  propType: PropType;
+  hasGlasses: boolean;
+  hairStyle: HairStyle;
+  hairColor: string;
+  pantsColor: string;
 }
 
 export const JACKET_PALETTE = [

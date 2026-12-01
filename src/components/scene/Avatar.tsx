@@ -22,6 +22,8 @@ interface Props {
   isPlaying: boolean;
   now: number;
   hidden?: boolean;
+  /** 이름표/말풍선 숨기기 (꾸미기 미리보기용) */
+  hideLabel?: boolean;
   /** 앉은 의자 높이 (없으면 바닥에 앉음) */
   seatY?: number | null;
   /** 내 캐릭터는 서버 값 대신 로컬 위치를 매 프레임 따라감 */
@@ -71,7 +73,7 @@ function Prop({ type }: { type: PropType }) {
   return null;
 }
 
-export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, listener }: Props) {
+export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, listener, hideLabel }: Props) {
   const root = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
   const legL = useRef<THREE.Group>(null);
@@ -211,8 +213,9 @@ export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, li
   });
 
   const h = hashUid(avatar.uid);
-  const hairColor = HAIR_COLORS[h % HAIR_COLORS.length];
-  const hair = HAIR_KINDS[(h >> 3) % HAIR_KINDS.length];
+  const hairColor = avatar.hairColor || HAIR_COLORS[h % HAIR_COLORS.length];
+  const hair = (avatar.hairStyle as HairKind) || HAIR_KINDS[(h >> 3) % HAIR_KINDS.length];
+  const pants = avatar.pantsColor || '#334155';
   const shirt = '#f1f5f9';
 
   return (
@@ -237,9 +240,9 @@ export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, li
           [legR, kneeR, 0.12],
         ].map(([ref, kref, x]) => (
           <group key={String(x)} ref={ref as React.RefObject<THREE.Group>} position={[x as number, 0.72, 0]}>
-            <Box size={[0.2, 0.36, 0.22]} position={[0, -0.18, 0]} color="#334155" />
+            <Box size={[0.2, 0.36, 0.22]} position={[0, -0.18, 0]} color={pants} />
             <group ref={kref as React.RefObject<THREE.Group>} position={[0, -0.36, 0]}>
-              <Box size={[0.19, 0.28, 0.2]} position={[0, -0.14, 0]} color="#334155" />
+              <Box size={[0.19, 0.28, 0.2]} position={[0, -0.14, 0]} color={pants} />
               <Box size={[0.22, 0.1, 0.28]} position={[0, -0.31, 0.03]} color={SHOE} />
             </group>
           </group>
@@ -268,7 +271,7 @@ export function Avatar({ avatar, isMe, isPlaying, now, hidden, seatY, motion, li
           earbuds={(avatar.earbuds === 1 ? 1 : avatar.earbuds ? 2 : 0) as 0 | 1 | 2}
         />
 
-        {!hidden && (
+        {!hidden && !hideLabel && (
           <Html position={[0, 2.12, 0]} center zIndexRange={[15, 0]} distanceFactor={9} style={{ pointerEvents: 'none' }}>
             <div className="flex flex-col items-center gap-1 select-none" style={{ transform: 'translateY(-50%)' }}>
               {showBubble && (

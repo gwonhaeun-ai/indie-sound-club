@@ -69,6 +69,7 @@ import {
   clampCoord,
   clampStr,
   sanitizeHexColor,
+  AvatarLook,
 } from './types/metaverse';
 import {
   analyzeBandCharacters,
@@ -80,6 +81,7 @@ import {
 import { readHighlight } from './utils/highlight';
 import { splitTrackTitle } from './utils/trackTitle';
 import { AirpodsPanel, EarTrack } from './components/AirpodsPanel';
+import { LookEditor, LookPreview, defaultLook, loadSavedLook, saveLook } from './components/LookEditor';
 import { ClubScene } from './components/ClubScene';
 import { MusicPlayerEmbed } from './components/MusicPlayerEmbed';
 import { SongRequestDrawer } from './components/SongRequestDrawer';
@@ -211,14 +213,9 @@ export default function App() {
   });
 
   const skipNextRef = useRef<() => void>(() => {});
-  const savedAvatarLookRef = useRef<{
-    nickname: string;
-    jacketColor: string;
-    skinColor: string;
-    hatType: HatType;
-    propType: PropType;
-    hasGlasses: boolean;
-  } | null>(null);
+  const savedAvatarLookRef = useRef<AvatarLook | null>(null);
+  // 입장 화면에서 꾸미는 캐릭터 (지난번 꾸민 모습 기억)
+  const [entryLook, setEntryLook] = useState<AvatarLook>(() => defaultLook(loadSavedLook()));
 
   if (fatalError) {
     throw fatalError;
@@ -324,6 +321,9 @@ export default function App() {
       hatType: savedLook?.hatType || 'none',
       propType: savedLook?.propType || 'drink',
       hasGlasses: savedLook?.hasGlasses ?? false,
+      hairStyle: savedLook?.hairStyle,
+      hairColor: savedLook?.hairColor,
+      pantsColor: savedLook?.pantsColor,
       x: prev && prev.uid === user.uid ? prev.x : 0,
       z: prev && prev.uid === user.uid ? prev.z : 2.2,
       rotY: prev && prev.uid === user.uid ? prev.rotY : Math.PI,
@@ -480,6 +480,9 @@ export default function App() {
           hatType: lookNow?.hatType || 'none',
           propType: lookNow?.propType || 'drink',
           hasGlasses: lookNow?.hasGlasses ?? false,
+          hairStyle: lookNow?.hairStyle || 'short',
+          hairColor: lookNow?.hairColor || '#3f2a1d',
+          pantsColor: lookNow?.pantsColor || '#1e293b',
           x: spawnX,
           z: spawnZ,
           rotY: Math.PI,
@@ -609,14 +612,18 @@ export default function App() {
         snap.forEach((docSnap) => {
           const av = docSnap.data() as AvatarState;
           if (av.uid === user.uid) {
-            savedAvatarLookRef.current = {
+            savedAvatarLookRef.current = defaultLook({
+              ...(savedAvatarLookRef.current || {}),
               nickname: av.nickname,
               jacketColor: av.jacketColor,
               skinColor: av.skinColor,
               hatType: av.hatType,
               propType: av.propType,
               hasGlasses: av.hasGlasses,
-            };
+              ...(av.hairStyle ? { hairStyle: av.hairStyle } : {}),
+              ...(av.hairColor ? { hairColor: av.hairColor } : {}),
+              ...(av.pantsColor ? { pantsColor: av.pantsColor } : {}),
+            });
           }
           const lastMs =
             av.lastActiveAt && typeof av.lastActiveAt.toMillis === 'function'
@@ -755,14 +762,8 @@ export default function App() {
     }
     setAuthError('');
     setAuthLoading(true);
-    savedAvatarLookRef.current = {
-      nickname: nick,
-      jacketColor: guestAvatar.jacketColor,
-      skinColor: guestAvatar.skinColor,
-      hatType: guestAvatar.hatType,
-      propType: guestAvatar.propType,
-      hasGlasses: guestAvatar.hasGlasses,
-    };
+    savedAvatarLookRef.current = { ...entryLook, nickname: nick };
+    saveLook({ ...entryLook, nickname: nick });
     try {
       const cred = await signInAnonymously(auth);
       try {
@@ -976,14 +977,7 @@ export default function App() {
     }
   };
 
-  const handleSaveCharacter = async (updates: {
-    nickname: string;
-    jacketColor: string;
-    skinColor: string;
-    hatType: HatType;
-    propType: PropType;
-    hasGlasses: boolean;
-  }) => {
+  const handleSaveCharacter = async (updates: AvatarLook) => {
     if (!user) return;
     const cleanLook = {
       nickname: clampStr(updates.nickname, SCHEMA_LIMITS.NICKNAME_MAX) || '인디리스너',
@@ -992,8 +986,12 @@ export default function App() {
       hatType: updates.hatType,
       propType: updates.propType,
       hasGlasses: updates.hasGlasses,
+      hairStyle: updates.hairStyle,
+      hairColor: sanitizeHexColor(updates.hairColor, '#3f2a1d'),
+      pantsColor: sanitizeHexColor(updates.pantsColor, '#1e293b'),
     };
     savedAvatarLookRef.current = cleanLook;
+    saveLook(cleanLook);
     setLocalAvatar((prev) => (prev ? { ...prev, ...cleanLook } : prev));
 
     if (!syncedMyAvatar || bootstrappedRoomId !== currentRoomId) return;
@@ -1808,17 +1806,22 @@ export default function App() {
 
       {/* Nickname Entry Overlay (로그인 없음) */}
       {authReady && !user && (
-        <div className="fixed inset-0 z-20 flex items-center justify-start px-6 md:px-16 pointer-events-none">
+        <div className="fixed inset-0 z-20 flex items-center justify-start px-6 md:px-16 pt-16 pb-4 pointer-events-none">
           <form
             onSubmit={(e) => void handleEnterClub(e)}
-            className="pointer-events-auto max-w-lg w-full bg-[#0e121d]/94 border border-white/10 rounded-2xl p-8 shadow-2xl space-y-6"
+            className="pointer-events-auto max-w-4xl w-full max-h-[calc(100vh-6.5rem)] overflow-y-auto bg-[#0e121d]/95 border border-white/10 rounded-2xl p-6 md:p-8 shadow-2xl grid md:grid-cols-[280px_minmax(0,1fr)] gap-6"
           >
+            <div className="flex flex-col gap-3 md:sticky md:top-0 self-start">
+              <LookPreview look={{ ...entryLook, nickname: nickInput }} className="h-[260px] md:h-[400px]" />
+              <p className="text-center text-sm font-semibold text-slate-100 truncate">{nickInput.trim() || '내 캐릭터'}</p>
+            </div>
+            <div className="space-y-5 min-w-0">
             <div className="space-y-3">
               <p className="text-xs font-medium text-amber-400 tracking-wide">
                 홍대 지하 라이브 홀 · 인디 음악 메타버스 클럽
               </p>
               <h1 className="font-display text-3xl md:text-4xl font-bold text-slate-100 leading-tight [text-wrap:balance]">
-                닉네임만 정하고 바로 클럽에 들어오세요
+                캐릭터를 꾸미고 클럽에 들어오세요
               </h1>
               <p className="text-sm text-slate-300 leading-relaxed">
                 들어오면 TOP 리스트가 떠요. 추천 많은 곡부터 클럽 스피커로 같이 듣거나, 에어팟을 끼고 나만 듣고 싶은 곡을 골라 들어요. 옆 사람에게 에어팟 한쪽을 건네서 내 노래를 들려줄 수도 있어요.
@@ -1839,24 +1842,13 @@ export default function App() {
               />
             </label>
 
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">재킷 색</span>
-              <div className="flex flex-wrap gap-2">
-                {JACKET_PALETTE.map((c) => (
-                  <button
-                    key={c.hex}
-                    type="button"
-                    aria-label={c.label}
-                    title={c.label}
-                    onClick={() => setGuestAvatar((prev) => ({ ...prev, jacketColor: c.hex }))}
-                    className={`w-8 h-8 rounded-full border-2 cursor-pointer ${
-                      guestAvatar.jacketColor === c.hex ? 'border-amber-400' : 'border-white/10'
-                    }`}
-                    style={{ backgroundColor: c.hex }}
-                  />
-                ))}
-              </div>
-            </div>
+            <LookEditor
+              look={entryLook}
+              onChange={(l) => {
+                setEntryLook(l);
+                setGuestAvatar((prev) => ({ ...prev, ...l, nickname: prev.nickname }));
+              }}
+            />
 
             {authError && (
               <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/25 rounded-lg px-3 py-2">
@@ -1871,6 +1863,7 @@ export default function App() {
             >
               {authLoading ? '클럽 입장 중...' : '클럽 입장하기'}
             </button>
+            </div>
           </form>
         </div>
       )}
